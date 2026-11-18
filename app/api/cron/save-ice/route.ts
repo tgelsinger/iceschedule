@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { notifyNew } from "@/lib/notify";
+import { alertFailures, notifyNew } from "@/lib/notify";
 import { saveAll } from "@/lib/saveIce";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +13,7 @@ export async function GET(req: Request) {
   const results = await saveAll();
   // Runs even if one source failed: the other source's new rows are still worth sending.
   const notify = await notifyNew().catch((e) => ({ notified: 0, skipped: null, error: e instanceof Error ? e.message : String(e) }));
-  const ok = results.every((r) => r.readable && !r.error) && !notify.error;
-  return NextResponse.json({ ok, results, notify }, { status: ok ? 200 : 503 });
+  const alert = await alertFailures(results).catch((e) => ({ alerted: [] as string[], error: e instanceof Error ? e.message : String(e) }));
+  const ok = results.every((r) => r.readable && !r.error) && !notify.error && !alert.error;
+  return NextResponse.json({ ok, results, notify, alert }, { status: ok ? 200 : 503 });
 }

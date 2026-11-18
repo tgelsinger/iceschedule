@@ -10,7 +10,7 @@ This is the reference for anyone, human or agent, working in this repo. Read it 
 | Key | Label | Ice type | Source | How it's located |
 | --- | --- | --- | --- | --- |
 | `iceforsale` | Ice For Sale | `practice` | https://www.psmha.ca/iceforsale | The only `table.dataTable` on the page |
-| `swap120` | 120+ min Ice Swap Board | `game_swap` | https://www.psmha.ca/iceschedule | The `.pageElement.tableElement` whose `h3` matches `/^120\+\s*min/i` |
+| `swap120` | 120+ min Ice Swap Board | `game_swap` | https://www.psmha.ca/iceschedule | The `.pageElement.tableElement` whose `h3` matches `/^120\+?\s*min/i` (site heading is currently "120 MIN Game Slots") |
 
 The app parses nothing else on either page. A table counts as **readable** when the page returns HTTP 200 and the table is found with its column headers. An empty table still counts as readable.
 
@@ -32,11 +32,11 @@ app/
   page.tsx            "/" status page (server component, force-dynamic). Runs checkAll() and renders a card plus a table for each target
   globals.css         Styles (.card, .badge, .ok/.bad, .muted, .scroll)
   api/check/route.ts  GET /api/check returns JSON { ok, results }, with status 200, or 503 if any table isn't readable. Read-only, writes nothing
-  api/cron/save-ice/route.ts  GET runs saveAll() then notifyNew(), and returns JSON { ok, results: SaveResult[], notify: NotifyResult }, with status 200, or 503 on any read, DB or email error. Returns 401 if CRON_SECRET is set and the Bearer token doesn't match
+  api/cron/save-ice/route.ts  GET runs saveAll() then notifyNew(), and returns JSON { ok, results: SaveResult[], notify: NotifyResult, alert: AlertResult }, with status 200, or 503 on any read, DB or email error. Returns 401 if CRON_SECRET is set and the Bearer token doesn't match
 lib/
   iceTables.ts        TARGETS (each one sets an iceType), fetching and parsing (checkTable, checkAll), types TableCheck, ParsedTable and IceType
   saveIce.ts          Maps parsed rows to ice_availability and upserts them (saveAll). Parsers: parseIceDate, parseDuration, addMinutes, toSlot
-  notify.ts           notifyNew(): emails never-notified available slots via Resend, deduped by ice_availability.notified_at
+  notify.ts           notifyNew(): emails never-notified available slots via Resend, deduped by ice_availability.notified_at. alertFailures(): emails when a source is unreadable, max once per 24 h per source, state in alert_state
   db.ts               Neon client: exports `sql` tagged template. Throws on import if DATABASE_URL is missing
 vercel.json           Cron: /api/cron/save-ice every 30 minutes, as 48 once-a-day entries (`0 H * * *` and `30 H * * *`, paths `?t=0000`…`?t=2330`), because Hobby rejects schedules that run more than once a day. The query only makes each path unique; the route ignores it
 ```
@@ -81,7 +81,7 @@ vercel.json           Cron: /api/cron/save-ice every 30 minutes, as 48 once-a-da
 - Afterwards, rows from that source with `last_seen_at < seenAt` are set to `is_available = false`. Rows are never deleted.
 - A source that isn't readable is skipped completely, so a failed fetch never marks listings unavailable. A readable, empty table does mark them all unavailable.
 - Column headers are matched by regex (`/^date$/`, `/^start/`, `/^duration/`, `/^(location|rink|arena)/`), so small header changes still work.
-- Current headers: Ice For Sale has `Date, Start Time, Duration, Location, Cost`. The swap board has `Date, Day of Week, Start Time, Duration, Location, Status, Posted`.
+- Current headers: Ice For Sale has `Date, Start Time, Duration, Location, Cost`. The swap board (as of 2026-11-18) has `Date, Day of Week, Start Time, Location, Duration, Notes`; it used to have `Status, Posted`.
 
 ## Notifications (lib/notify.ts)
 
@@ -89,6 +89,11 @@ vercel.json           Cron: /api/cron/save-ice every 30 minutes, as 48 once-a-da
 - Dedup: it claims rows first (`UPDATE … SET notified_at = now() … RETURNING`) and then sends. If the send fails, it sets the claimed rows back to `NULL`, and the next run retries them. A slot that drops off and later reappears keeps its `notified_at`, so it's never emailed twice. A slot is "new" when its `(source, slot_key)` is new, so a changed date, start time or rink counts as a new slot.
 - It only ever notifies about additions. Removals and changes to `details` (cost, status) don't send anything.
 - Sent via the Resend HTTP API with `fetch`, with no SDK dependency. Env: `RESEND_API_KEY` and `NOTIFY_EMAIL_TO` (comma-separated). Optional `NOTIFY_EMAIL_FROM`, default `PSMHA Ice <onboarding@resend.dev>`; that sender can only deliver to the Resend account owner's own address until you verify a domain. If either required var is missing, notifications are skipped (`notify.skipped`) and no rows are claimed.
+
+### Failure alerts (`alertFailures`)
+
+- If a source is unreadable (HTTP error, table not found, DB error), one email names it. Each source is limited to one email per 24 h. A source that reads fine again clears its state, so the next failure alerts at once. Needs the same `RESEND_API_KEY` and `NOTIFY_EMAIL_TO`.
+- Table `public.alert_state` (`key text PK`, `last_sent_at timestamptz NOT NULL`), created by hand in Neon on 2026-11-18. `key` is the source key.
 
 ## Deployment
 
@@ -101,7 +106,7 @@ vercel.json           Cron: /api/cron/save-ice every 30 minutes, as 48 once-a-da
 
 ### Deployment status (2026-10-12 12:48 UTC)
 
-- Production (`iceschedule`) runs `0f74166`, with email notifications and the hourly cron (24 entries). The 30-minute cron (48 entries) is committed but not yet pushed to `main`. Deployed from a push to `main` on 2026-10-12. `RESEND_API_KEY` and `NOTIFY_EMAIL_TO` are set for Production.
+- Production (`iceschedule`) runs `0f74166`, with email notifications and the hourly cron (24 entries). (Superseded: the 30-minute cron and the 2026-11-18 fixes were pushed to `main` on 2026-11-18; confirm Settings → Cron Jobs shows 48 entries.) Deployed from a push to `main` on 2026-10-12. `RESEND_API_KEY` and `NOTIFY_EMAIL_TO` are set for Production.
 - Verified end to end: a manual cron run at 12:47 UTC saved listings, and Resend accepted the new-listing email (`notified_at` was set).
 - Gotcha: a dashboard **Redeploy** rebuilds the deployment you click, not the latest commit. On 2026-10-11 a redeploy left Production on `9855ebe` (old 12:00 UTC cron job, no email code). To check, Settings → Cron Jobs should list 48 entries, `?t=0000` to `?t=2330` (24 entries, `?h=00` to `?h=23`, means the older hourly build). Redeploys started from the dashboard don't show up in GitHub's deployments list.
 
@@ -128,6 +133,8 @@ There are no tests and no lint config yet. To run a save locally, start `npm run
 ## Change log
 
 Newest first. Use the format `YYYY-MM-DD: summary (files)`.
+
+- **2026-11-18**: Fixed the swap board going silent. PSMHA renamed the heading from "120+ min…" to "120 MIN Game Slots", so the regex missed it and `swap120` was skipped from 2026-11-09 (not a Vercel quota problem). Regex is now `/^120\+?\s*min/i`. Added `alertFailures()` (emails when a source is unreadable, max 1/24 h per source) and the `alert_state` table. Tested locally with email off: 15 swap slots saved. Pushed together with the 30-minute cron. (`lib/iceTables.ts`, `lib/notify.ts`, `app/api/cron/save-ice/route.ts`, `AGENTS.md`)
 
 - **2026-10-16**: Cron now runs every 30 minutes as 48 once-a-day entries (`:00` and `:30` each hour, paths `?t=HHMM`), replacing the 24 hourly entries. Hobby timing means the spacing is approximate. (`vercel.json`, `AGENTS.md`)
 - **2026-10-12**: Cron now runs hourly as 24 once-a-day entries, replacing the 05:00/20:00 SK pair. Each run can send at most one new-listing email, so overnight emails are possible. (`vercel.json`, `AGENTS.md`)

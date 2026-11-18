@@ -2,7 +2,7 @@ import * as cheerio from "cheerio";
 
 // The only two tables this app reads:
 //  - Ice For Sale: the single listings table on /iceforsale
-//  - 120+ min Ice Swap Board: the table under the "120+ min Ice Times" heading on /iceschedule
+//  - 120+ min Ice Swap Board: the table whose heading starts with "120 min" (site currently says "120 MIN Game Slots"; an older "120+" is also accepted) on /iceschedule
 // Nothing else on either page is parsed.
 export const TARGETS = [
   {
@@ -16,7 +16,7 @@ export const TARGETS = [
     key: "swap120",
     label: "120+ min Ice Swap Board",
     url: "https://www.psmha.ca/iceschedule",
-    heading: /^120\+\s*min/i,
+    heading: /^120\+?\s*min/i,
     iceType: "game_swap",
   },
 ] as const satisfies readonly { key: string; label: string; url: string; heading: RegExp | null; iceType: IceType }[];
