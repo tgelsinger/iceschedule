@@ -31,7 +31,8 @@ export function parseIceDate(s: string | null): string | null {
   if (!s) return null;
   let m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (m) return ymd(+m[1], +m[2], +m[3]);
-  m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  // MM/DD/YYYY or MM-DD-YYYY (Ice For Sale switched to "12-04-2026" around 2026-11-30)
+  m = s.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})/);
   if (m) return ymd(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[1], +m[2]);
   m = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?/i);
   if (!m) return null;

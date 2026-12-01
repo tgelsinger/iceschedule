@@ -18,9 +18,10 @@ type NewSlot = {
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const fmtDate = (d: string | null) =>
   d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }) : "?";
+const detail = (d: Record<string, string>, re: RegExp) => d[Object.keys(d).find((h) => re.test(h)) ?? ""];
 const line = (s: NewSlot) =>
   [fmtDate(s.ice_date), [s.start_time, s.end_time].filter(Boolean).join("–"), s.rink, s.duration_minutes && `${s.duration_minutes} min`,
-    s.details.Cost, s.details.Status].filter(Boolean).join(" · ");
+    detail(s.details, /cost/i), detail(s.details, /^status/i)].filter(Boolean).join(" · ");
 
 async function sendEmail(key: string, to: string, subject: string, text: string, html: string) {
   const res = await fetch("https://api.resend.com/emails", {

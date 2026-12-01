@@ -81,7 +81,7 @@ vercel.json           Cron: /api/cron/save-ice every 30 minutes, as 48 once-a-da
 - Afterwards, rows from that source with `last_seen_at < seenAt` are set to `is_available = false`. Rows are never deleted.
 - A source that isn't readable is skipped completely, so a failed fetch never marks listings unavailable. A readable, empty table does mark them all unavailable.
 - Column headers are matched by regex (`/^date$/`, `/^start/`, `/^duration/`, `/^(location|rink|arena)/`), so small header changes still work.
-- Current headers: Ice For Sale has `Date, Start Time, Duration, Location, Cost`. The swap board (as of 2026-11-18) has `Date, Day of Week, Start Time, Location, Duration, Notes`; it used to have `Status, Posted`.
+- Current headers: Ice For Sale (as of 2026-12-01) has `Date, Day of Week, Start Time, Duration (min), Location Name, Total Cost, Notes`, with dates as `MM-DD-YYYY` (e.g. `12-04-2026`); it used to have `Date, Start Time, Duration, Location, Cost` with dates like "Saturday, October 10". `parseIceDate` accepts both. The email picks cost and status by header regex (`/cost/i`, `/^status/i`). The swap board (as of 2026-11-18) has `Date, Day of Week, Start Time, Location, Duration, Notes`; it used to have `Status, Posted`.
 
 ## Notifications (lib/notify.ts)
 
@@ -134,6 +134,7 @@ There are no tests and no lint config yet. To run a save locally, start `npm run
 
 Newest first. Use the format `YYYY-MM-DD: summary (files)`.
 
+- **2026-12-01**: Fixed "?" dates in Ice For Sale emails. Around 2026-11-17 the site switched the Date column to `MM-DD-YYYY` (`12-04-2026`), which `parseIceDate` didn't match (it only accepted `/`), so `ice_date` was NULL and the raw date went into `slot_key`. It now accepts `-` too. The site also renamed Cost to "Total Cost", so the email now finds cost by regex. Rows saved with NULL `ice_date` have slot keys like `12-04-2026|…`; these need a backfill to `2026-12-04|…` when the fix deploys, or the available ones get emailed again. (`lib/saveIce.ts`, `lib/notify.ts`, `AGENTS.md`)
 - **2026-11-18**: Fixed the swap board going silent. PSMHA renamed the heading from "120+ min…" to "120 MIN Game Slots", so the regex missed it and `swap120` was skipped from 2026-11-09 (not a Vercel quota problem). Regex is now `/^120\+?\s*min/i`. Added `alertFailures()` (emails when a source is unreadable, max 1/24 h per source) and the `alert_state` table. Tested locally with email off: 15 swap slots saved. Pushed together with the 30-minute cron. (`lib/iceTables.ts`, `lib/notify.ts`, `app/api/cron/save-ice/route.ts`, `AGENTS.md`)
 
 - **2026-10-16**: Cron now runs every 30 minutes as 48 once-a-day entries (`:00` and `:30` each hour, paths `?t=HHMM`), replacing the 24 hourly entries. Hobby timing means the spacing is approximate. (`vercel.json`, `AGENTS.md`)
