@@ -14,7 +14,7 @@ This is the reference for anyone, human or agent, working in this repo. Read it 
 
 The app parses nothing else on either page. A table counts as **readable** when the page returns HTTP 200 and the table is found with its column headers. An empty table still counts as readable.
 
-A Vercel Cron job (every 30 minutes) also saves the listings to the Neon Postgres table `ice_availability` (see **Database**) and emails any newly added listings (see **Notifications**).
+A Vercel Cron job (hourly) also saves the listings to the Neon Postgres table `ice_availability` (see **Database**) and emails any newly added listings (see **Notifications**).
 
 ## Stack
 
@@ -38,7 +38,7 @@ lib/
   saveIce.ts          Maps parsed rows to ice_availability and upserts them (saveAll). Parsers: parseIceDate, parseDuration, addMinutes, toSlot
   notify.ts           notifyNew(): emails never-notified available slots via Resend, deduped by ice_availability.notified_at. alertFailures(): emails when a source is unreadable, max once per 24 h per source, state in alert_state
   db.ts               Neon client: exports `sql` tagged template. Throws on import if DATABASE_URL is missing
-vercel.json           Cron: /api/cron/save-ice every 30 minutes, as 48 once-a-day entries (`0 H * * *` and `30 H * * *`, paths `?t=0000`…`?t=2330`), because Hobby rejects schedules that run more than once a day. The query only makes each path unique; the route ignores it
+vercel.json           Cron: /api/cron/save-ice hourly, as 24 once-a-day entries (`0 H * * *`, paths `?t=0000`…`?t=2300`), because Hobby rejects schedules that run more than once a day. The query only makes each path unique; the route ignores it
 ```
 
 ## Key behaviour (lib/iceTables.ts)
@@ -101,14 +101,14 @@ vercel.json           Cron: /api/cron/save-ice every 30 minutes, as 48 once-a-da
 - Pushing a non-`main` branch creates a **Preview** deployment, and pushing to `main` creates **Production**. Vercel runs cron jobs **only on Production**, so the save cron job runs only once this code is on `main`.
 - Every deployment URL, preview and production, is behind Vercel Authentication (SSO). Calls from outside, such as `curl`, get a 302 redirect to `vercel.com/sso-api`. Vercel's own cron calls aren't affected.
 - Env vars needed in the project: `DATABASE_URL`, plus `CRON_SECRET`, which is recommended, and `RESEND_API_KEY` and `NOTIFY_EMAIL_TO` for emails. `lib/db.ts` throws on import if `DATABASE_URL` is missing, so a missing value makes the build fail during "Collecting page data".
-- To confirm saves are running, check that `max(last_seen_at)` in `ice_availability` moves forward every 30 minutes (roughly; see the Hobby timing note under Conventions), or look at the cron logs in Vercel → Project → Settings → Cron Jobs.
+- To confirm saves are running, check that `max(last_seen_at)` in `ice_availability` moves forward every hour (roughly; see the Hobby timing note under Conventions), or look at the cron logs in Vercel → Project → Settings → Cron Jobs.
 - `npm warn deprecated whatwg-encoding@3.1.1` during install comes from `cheerio → encoding-sniffer → whatwg-encoding`. It's harmless and we can't act on it until cheerio updates.
 
 ### Deployment status (2026-10-12 12:48 UTC)
 
-- Production (`iceschedule`) runs `0f74166`, with email notifications and the hourly cron (24 entries). (Superseded: `aea556e` and `2838199` (30-minute cron, swap heading fix, failure alerts) were committed on 2026-11-18 but **not pushed** until 2026-12-01, together with `d274ac7`. Production now runs `d274ac7`; confirm Settings → Cron Jobs shows 48 entries.) Deployed from a push to `main` on 2026-10-12. `RESEND_API_KEY` and `NOTIFY_EMAIL_TO` are set for Production.
+- Production (`iceschedule`) runs `0f74166`, with email notifications and the hourly cron (24 entries). (Superseded: `aea556e` and `2838199` (30-minute cron, swap heading fix, failure alerts) were committed on 2026-11-18 but **not pushed** until 2026-12-01, together with `d274ac7`. Production then ran `d274ac7` with 48 entries; on 2026-12-02 the cron went back to hourly, 24 entries `?t=0000`…`?t=2300`.) Deployed from a push to `main` on 2026-10-12. `RESEND_API_KEY` and `NOTIFY_EMAIL_TO` are set for Production.
 - Verified end to end: a manual cron run at 12:47 UTC saved listings, and Resend accepted the new-listing email (`notified_at` was set).
-- Gotcha: a dashboard **Redeploy** rebuilds the deployment you click, not the latest commit. On 2026-10-11 a redeploy left Production on `9855ebe` (old 12:00 UTC cron job, no email code). To check, Settings → Cron Jobs should list 48 entries, `?t=0000` to `?t=2330` (24 entries, `?h=00` to `?h=23`, means the older hourly build). Redeploys started from the dashboard don't show up in GitHub's deployments list.
+- Gotcha: a dashboard **Redeploy** rebuilds the deployment you click, not the latest commit. On 2026-10-11 a redeploy left Production on `9855ebe` (old 12:00 UTC cron job, no email code). To check, Settings → Cron Jobs should list 24 entries, `?t=0000` to `?t=2300` (`?h=00`…`?h=23` means the 2026-10 hourly build; 48 entries up to `?t=2330` means the 30-minute build). Redeploys started from the dashboard don't show up in GitHub's deployments list.
 
 ## Commands
 
@@ -127,13 +127,14 @@ There are no tests and no lint config yet. To run a save locally, start `npm run
 - Write server components and route handlers with `export const dynamic = "force-dynamic"` so the data is always live.
 - Code style is small, dense TypeScript, with comments only where the reason isn't obvious.
 - Only the cron route writes to the database. Pages and `/api/check` stay read-only.
-- Vercel Hobby only allows each cron entry to run once a day (100 entries per project), so separate run times are separate entries. That's how the 30-minute schedule works. Hobby may also fire the job at any point within the scheduled hour (for example 05:00–05:59), so the `:00` and `:30` runs for an hour aren't guaranteed to be 30 minutes apart and can even land close together. If you need exact times or a higher frequency, use Pro or an external scheduler that calls the route with the secret.
+- Vercel Hobby only allows each cron entry to run once a day (100 entries per project), so separate run times are separate entries. That's how the hourly schedule works. Hobby may also fire the job at any point within the scheduled hour (for example 05:00–05:59), so runs aren't evenly spaced. If you need exact times or a higher frequency, use Pro or an external scheduler that calls the route with the secret.
 - Cron schedules are in UTC. Saskatchewan (`America/Regina`) is UTC−6 all year, with no daylight saving, so the conversion never changes.
 
 ## Change log
 
 Newest first. Use the format `YYYY-MM-DD: summary (files)`.
 
+- **2026-12-02**: Cron back to hourly (24 entries, `?t=0000`…`?t=2300`) to halve requests to psmha.ca. Since about 2026-12-01 both pages return HTTP 403 from a Cloudflare bot check (`cf-mitigated: challenge`), even with a browser User-Agent and from a home IP; `alertFailures` emailed about it. Not bypassing it; waiting, or asking PSMHA to allow the checker. (`vercel.json`, `AGENTS.md`)
 - **2026-12-01**: Fixed "?" dates in Ice For Sale emails. Around 2026-11-17 the site switched the Date column to `MM-DD-YYYY` (`12-04-2026`), which `parseIceDate` didn't match (it only accepted `/`), so `ice_date` was NULL and the raw date went into `slot_key`. It now accepts `-` too. The site also renamed Cost to "Total Cost", so the email now finds cost by regex. Rows saved with NULL `ice_date` have slot keys like `12-04-2026|…`; after the deploy, all 14 were backfilled (ice_date set, keys rewritten to `2026-12-04|…`); no duplicates. Pushed `d274ac7` to `main` on 2026-12-01, which also shipped the unpushed 2026-11-18 commits; Vercel Production succeeded. (`lib/saveIce.ts`, `lib/notify.ts`, `AGENTS.md`)
 - **2026-11-18**: Fixed the swap board going silent. PSMHA renamed the heading from "120+ min…" to "120 MIN Game Slots", so the regex missed it and `swap120` was skipped from 2026-11-09 (not a Vercel quota problem). Regex is now `/^120\+?\s*min/i`. Added `alertFailures()` (emails when a source is unreadable, max 1/24 h per source) and the `alert_state` table. Tested locally with email off: 15 swap slots saved. Pushed together with the 30-minute cron. (`lib/iceTables.ts`, `lib/notify.ts`, `app/api/cron/save-ice/route.ts`, `AGENTS.md`)
 
